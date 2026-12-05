@@ -4,6 +4,11 @@ import os
 BOX = os.environ.get("BOX", "")                      # "windows" | "ubuntu"; empty = all recipes (dev)
 PORT = int(os.environ.get("BROWSER_WORKER_PORT", "6010"))
 THREADS = int(os.environ.get("BROWSER_WORKER_THREADS", "16"))
+# Request threads kept for /health, /status and /metrics: the calls that run a
+# browser never take more than THREADS minus these, the rest is answered 503
+# busy at once (server.browser_call). Without it every call of a burst held a
+# thread for its whole wait and the box looked down (2026-10-26).
+HEALTH_THREADS = max(1, min(8, THREADS // 4))
 
 IDLE_SECONDS = 300          # token/fetch browser closes after this long unused
 MAX_USES = 200              # recycle after this many requests
@@ -18,6 +23,13 @@ MAX_BROWSERS_PER_BOX = int(os.environ.get("BROWSER_WORKER_MAX_BROWSERS", "12")) 
 MAX_BROWSERS_BURST = max(MAX_BROWSERS_PER_BOX,
                          int(os.environ.get("BROWSER_WORKER_MAX_BROWSERS_BURST",
                                             str(MAX_BROWSERS_PER_BOX))))               # ceiling
+# Slots under the ceiling that a burst (a site above its share) never takes, so a
+# site under its share still finds one when every open browser is busy. Without it
+# the guaranteed share was one only until the ceiling: 2026-11-30 temu-pages held 17
+# browsers on a share of 2, and Home Depot (share 2) failed 34 of 34 calls in six
+# hours - of the 21 in the pod's log, 20 "none of 2 browser slots free", 16 of them
+# with "at the ceiling 32".
+BURST_RESERVE = min(6, MAX_BROWSERS_BURST - MAX_BROWSERS_PER_BOX)
 CPU_HEADROOM_PCT = float(os.environ.get("BROWSER_WORKER_CPU_HEADROOM_PCT", "65"))     # admit above the floor below this
 CPU_SHRINK_PCT = float(os.environ.get("BROWSER_WORKER_CPU_SHRINK_PCT", "80"))         # reaper closes idle above the floor at/over this
 MEMORY_RESERVE_MB = int(os.environ.get("BROWSER_WORKER_MEMORY_RESERVE_MB", "2048"))   # free memory kept for the OS + the worker

@@ -801,13 +801,14 @@ def _windowed(fns, workers):
     return fanout.windowed(_pools, "shazam-fanout", fns, workers)
 
 
-def run_parallel(fns):
-    """Run zero-arg callables concurrently; results in order; exceptions re-raised."""
+def run_parallel(fns, workers=FANOUT_WORKERS):
+    """Run zero-arg callables concurrently, at most `workers` at a time;
+    results in order; exceptions re-raised."""
     if not fns:
         return []
     if len(fns) == 1:
         return [fns[0]()]
-    return _windowed(fns, FANOUT_WORKERS)
+    return _windowed(fns, workers)
 
 
 def gather(mapping):

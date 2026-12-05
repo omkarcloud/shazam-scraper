@@ -8,6 +8,7 @@ them to HTTP for every site:
     Blocked         anti-bot challenge / 403 / 429     -> 502, retryable on a new exit/identity
     BadRequest      upstream rejected the params        -> 400, never retried
     NotFound        entity / page does not exist        -> 404, never retried
+    AccessRequired  we serve this only on request       -> 403, never retried
 
 A site keeps its own names for readability and for `except` clauses inside
 its package:
@@ -40,3 +41,9 @@ class BadRequest(Exception):
 
 class NotFound(Exception):
     """Entity / page does not exist — never retried."""
+
+
+class AccessRequired(Exception):
+    """An endpoint (or one of its options) that is not open to every caller:
+    the message tells the caller whom to ask. The routes answer 403 with the
+    message as it is — never retried, never cached."""

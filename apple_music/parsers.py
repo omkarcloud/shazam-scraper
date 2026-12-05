@@ -25,7 +25,7 @@ import html as _html
 import re
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
-from scraper_utils.values import to_int
+from scraper_utils.values import bool_or_none, to_int
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _BR_RE = re.compile(r"<br\s*/?>", re.I)
@@ -223,7 +223,9 @@ def song(obj):
         "is_explicit": explicit,
         "is_clean_version": clean_version,
         "has_lyrics": bool(a.get("hasLyrics")),
-        "has_time_synced_lyrics": bool(a.get("hasTimeSyncedLyrics")),
+        # Unknown, not false, when the answer leaves it out: Shazam's catalog
+        # token never gets it (probed 2026-12-05), Apple Music's own token does.
+        "has_time_synced_lyrics": bool_or_none(a.get("hasTimeSyncedLyrics")),
         "is_apple_digital_master": bool(a.get("isAppleDigitalMaster")),
         "is_mastered_for_itunes": bool(a.get("isMasteredForItunes")),
         "is_sing_along_available": bool(a.get("isVocalAttenuationAllowed")),

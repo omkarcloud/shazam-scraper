@@ -177,3 +177,20 @@ def exit_profile(proxy: Optional[str] = None, *, geo: Optional[dict] = None,
     return ExitProfile(country=cc, accept_language=accept, languages=_strip_q(accept),
                        locale=accept.split(",")[0], timezone=zone or TIMEZONE.get(cc),
                        source=source)
+
+
+_profile_from = exit_profile
+_geo_of = {}
+
+
+def exit_profile(proxy=None, *, geo=None, country=None):
+    """The language and clock of the place `proxy` exits in. A proxy URL here
+    says nothing about its country, so the place is looked up once per proxy
+    (config.exit_geo) and the browser is given that place's language and
+    timezone: a browser whose clock disagrees with its address stands out."""
+    if geo is None and country is None and proxy:
+        if proxy not in _geo_of:
+            import config
+            _geo_of[proxy] = config.exit_geo(proxy)
+        geo = _geo_of[proxy]
+    return _profile_from(proxy, geo=geo, country=country)

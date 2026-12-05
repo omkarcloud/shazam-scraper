@@ -127,6 +127,21 @@ def test_song_details_by_key(calls):
     assert calls["discovery"] == ["40333609"] and calls["apple"][0][0] == "/v1/catalog/us/songs/1436677761"
 
 
+def test_song_details_time_synced_lyrics_is_unknown_when_apple_does_not_say(calls, monkeypatch):
+    """Apple never sends `hasTimeSyncedLyrics` to Shazam's catalog token (probed
+    2026-12-05, also with `extend`), so the flag is null, not false for every song."""
+    out = tracks.details(**load(schemas.TrackSchema, track="40333609"))
+    assert "hasTimeSyncedLyrics" not in fixture("apple_song_1436677761")["data"][0]["attributes"]
+    assert out["has_time_synced_lyrics"] is None
+    # when the answer carries it, it is passed on as it is
+    song = fixture("apple_song_1436677761")
+    song["data"][0]["attributes"]["hasTimeSyncedLyrics"] = True
+    monkeypatch.setitem(APPLE, "/v1/catalog/us/songs/1436677761", "apple_song_synced")
+    monkeypatch.setattr(sys.modules[__name__], "fixture",
+                        lambda name, real=fixture: song if name == "apple_song_synced" else real(name))
+    assert tracks.details(**load(schemas.TrackSchema, track="40333609"))["has_time_synced_lyrics"] is True
+
+
 def test_song_details_by_apple_link_and_isrc(calls):
     out = tracks.details(**load(schemas.TrackSchema, track="https://music.apple.com/us/song/x/1436677761"))
     assert out["shazam_key"] == "40333609"

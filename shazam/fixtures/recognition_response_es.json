@@ -1,0 +1,232 @@
+{
+ "matches": [
+  {
+   "id": "547300318",
+   "offset": 60.032523437,
+   "timeskew": 1.347065e-05,
+   "frequencyskew": 0.0
+  },
+  {
+   "id": "514192319",
+   "offset": 58.585824218,
+   "timeskew": -0.0024311543,
+   "frequencyskew": 0.0
+  },
+  {
+   "id": "624285468",
+   "offset": 59.973535156,
+   "timeskew": 0.00023329258,
+   "frequencyskew": -0.00021475554
+  },
+  {
+   "id": "510996268",
+   "offset": 59.944914062,
+   "timeskew": -5.4836273e-05,
+   "frequencyskew": -8.0525875e-05
+  },
+  {
+   "id": "556531453",
+   "offset": 54.336132812,
+   "timeskew": 0.00029301643,
+   "frequencyskew": -0.0003221631
+  }
+ ],
+ "location": {
+  "accuracy": 0.01
+ },
+ "timestamp": 0,
+ "timezone": "America/Chicago",
+ "track": {
+  "layout": "5",
+  "type": "MUSIC",
+  "key": "503576063",
+  "title": "Blinding Lights",
+  "subtitle": "The Weeknd",
+  "images": {
+   "background": "https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages211/v4/5a/56/a4/5a56a4df-e9bf-8388-3bd3-72fdb1570d18/ami-identity-777ad796f94973f081f3e54e4b81fcb1-2026-04-16T21-49-06.937Z_cropped.png/800x800cc.jpg",
+   "coverart": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/400x400cc.jpg",
+   "coverarthq": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/400x400cc.jpg",
+   "joecolor": "b:161211p:b9dabes:b3c397t:99b29cq:939f7c"
+  },
+  "display": {
+   "actions": [
+    {
+     "name": "display:updateshazam",
+     "type": "webview",
+     "uri": "https://www.shazam.com/inapp/updatenow/503576063"
+    }
+   ]
+  },
+  "share": {
+   "subject": "Blinding Lights - The Weeknd",
+   "text": "Blinding Lights de The Weeknd",
+   "href": "https://www.shazam.com/track/503576063/blinding-lights",
+   "image": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/400x400cc.jpg",
+   "twitter": "He usado Shazam para descubrir Blinding Lights, de The Weeknd.",
+   "html": "https://www.shazam.com/snippets/email-share/503576063?lang=es&country=ES",
+   "avatar": "https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages211/v4/5a/56/a4/5a56a4df-e9bf-8388-3bd3-72fdb1570d18/ami-identity-777ad796f94973f081f3e54e4b81fcb1-2026-04-16T21-49-06.937Z_cropped.png/800x800cc.jpg",
+   "snapchat": "https://www.shazam.com/partner/sc/track/503576063"
+  },
+  "hub": {
+   "type": "APPLEMUSIC",
+   "image": "https://images.shazam.com/static/icons/hub/ios/v5/applemusic_{scalefactor}.png",
+   "actions": [
+    {
+     "name": "apple",
+     "type": "applemusicplay",
+     "id": "1499378607"
+    },
+    {
+     "name": "apple",
+     "type": "uri",
+     "uri": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/19/d6/60/19d660ff-e3a9-8377-15a3-ce4b28e89cac/mzaf_7838036723178550658.plus.aac.ep.m4a"
+    }
+   ],
+   "providers": [
+    {
+     "caption": "Abrir en Spotify",
+     "images": {
+      "overflow": "https://images.shazam.com/static/icons/hub/ios/v5/spotify-overflow_{scalefactor}.png",
+      "default": "https://images.shazam.com/static/icons/hub/ios/v5/spotify_{scalefactor}.png"
+     },
+     "actions": [
+      {
+       "name": "hub:spotify:searchdeeplink",
+       "type": "uri",
+       "uri": "spotify:search:Blinding%20Lights%20The%20Weeknd"
+      }
+     ],
+     "type": "SPOTIFY"
+    },
+    {
+     "caption": "Abrir en Deezer",
+     "images": {
+      "overflow": "https://images.shazam.com/static/icons/hub/ios/v5/deezer-overflow_{scalefactor}.png",
+      "default": "https://images.shazam.com/static/icons/hub/ios/v5/deezer_{scalefactor}.png"
+     },
+     "actions": [
+      {
+       "name": "hub:deezer:searchdeeplink",
+       "type": "uri",
+       "uri": "deezer-query://www.deezer.com/play?query=%7Btrack%3A%27Blinding+Lights%27%20artist%3A%27The+Weeknd%27%7D"
+      }
+     ],
+     "type": "DEEZER"
+    }
+   ],
+   "explicit": false,
+   "displayname": "APPLE MUSIC",
+   "options": [
+    {
+     "caption": "ABRIR",
+     "actions": [
+      {
+       "name": "hub:applemusic:deeplink",
+       "type": "applemusicopen",
+       "uri": "https://music.apple.com/es/album/blinding-lights/1499378108?i=1499378607&mttnagencyid=s2n&mttnsiteid=125115&mttn3pid=Apple-Shazam&mttnsub1=Shazam_ios&mttnsub2=5348615A-616D-3235-3830-44754D6D5973&itscg=30201&app=music&itsct=Shazam_ios"
+      },
+      {
+       "name": "hub:applemusic:deeplink",
+       "type": "uri",
+       "uri": "https://music.apple.com/es/album/blinding-lights/1499378108?i=1499378607&mttnagencyid=s2n&mttnsiteid=125115&mttn3pid=Apple-Shazam&mttnsub1=Shazam_ios&mttnsub2=5348615A-616D-3235-3830-44754D6D5973&itscg=30201&app=music&itsct=Shazam_ios"
+      }
+     ],
+     "beacondata": {
+      "type": "open",
+      "providername": "applemusic"
+     },
+     "image": "https://images.shazam.com/static/icons/hub/ios/v5/overflow-open-option_{scalefactor}.png",
+     "type": "open",
+     "listcaption": "Abrir en Apple Music",
+     "overflowimage": "https://images.shazam.com/static/icons/hub/ios/v5/applemusic-overflow_{scalefactor}.png",
+     "colouroverflowimage": false,
+     "providername": "applemusic"
+    },
+    {
+     "caption": "COMPRAR",
+     "actions": [
+      {
+       "type": "uri",
+       "uri": "https://itunes.apple.com/es/album/blinding-lights/1499378108?i=1499378607&mttnagencyid=s2n&mttnsiteid=125115&mttn3pid=Apple-Shazam&mttnsub1=Shazam_ios&mttnsub2=5348615A-616D-3235-3830-44754D6D5973&itscg=30201&app=itunes&itsct=Shazam_ios"
+      }
+     ],
+     "beacondata": {
+      "type": "buy",
+      "providername": "itunes"
+     },
+     "image": "https://images.shazam.com/static/icons/hub/ios/v5/itunes-overflow-buy_{scalefactor}.png",
+     "type": "buy",
+     "listcaption": "Compra en iTunes",
+     "overflowimage": "https://images.shazam.com/static/icons/hub/ios/v5/itunes-overflow-buy_{scalefactor}.png",
+     "colouroverflowimage": false,
+     "providername": "itunes"
+    }
+   ]
+  },
+  "sections": [
+   {
+    "type": "SONG",
+    "metapages": [
+     {
+      "image": "https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages211/v4/5a/56/a4/5a56a4df-e9bf-8388-3bd3-72fdb1570d18/ami-identity-777ad796f94973f081f3e54e4b81fcb1-2026-04-16T21-49-06.937Z_cropped.png/800x800cc.jpg",
+      "caption": "The Weeknd"
+     },
+     {
+      "image": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg/400x400cc.jpg",
+      "caption": "Blinding Lights"
+     }
+    ],
+    "tabname": "Canción",
+    "metadata": [
+     {
+      "title": "Álbum",
+      "text": "After Hours"
+     },
+     {
+      "title": "Sello",
+      "text": "Republic Records"
+     },
+     {
+      "title": "Lanzado a la venta",
+      "text": "2020"
+     }
+    ]
+   },
+   {
+    "type": "RELATED",
+    "url": "https://cdn.shazam.com/shazam/v3/es/ES/iphone/-/tracks/track-similarities-id-503576063?startFrom=0&pageSize=20&connected=",
+    "tabname": "Relacionadas"
+   }
+  ],
+  "url": "https://www.shazam.com/track/503576063/blinding-lights",
+  "artists": [
+   {
+    "id": "42",
+    "adamid": "479756766"
+   }
+  ],
+  "genres": {
+   "primary": "R&B/Soul"
+  },
+  "urlparams": {
+   "{tracktitle}": "Blinding+Lights",
+   "{trackartist}": "The+Weeknd"
+  },
+  "myshazam": {
+   "apple": {
+    "actions": [
+     {
+      "name": "myshazam:apple",
+      "type": "uri",
+      "uri": "https://music.apple.com/es/album/blinding-lights/1499378108?i=1499378607&mttnagencyid=s2n&mttnsiteid=125115&mttn3pid=Apple-Shazam&mttnsub1=Shazam_ios&mttnsub2=5348615A-616D-3235-3830-44754D6D5973&itscg=30201&app=music&itsct=Shazam_ios"
+     }
+    ]
+   }
+  },
+  "highlightsurls": {},
+  "relatedtracksurl": "https://cdn.shazam.com/shazam/v3/es/ES/iphone/-/tracks/track-similarities-id-503576063?startFrom=0&pageSize=20&connected=",
+  "albumadamid": "1499378108",
+  "isrc": "USUG11904206"
+ },
+ "tagid": "8CFD40D7-86E2-49A6-8651-CA9377F26E29"
+}

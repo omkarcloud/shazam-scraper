@@ -27,6 +27,7 @@ import struct
 import subprocess
 import tempfile
 from binascii import crc32
+from contextlib import contextmanager
 from io import BytesIO
 
 import numpy as np
@@ -89,11 +90,38 @@ def decode_pcm(audio_bytes, offset_seconds=0.0, duration_seconds=DEFAULT_WINDOW_
     window [offset, offset + duration). Raises AudioDecodeError."""
     if not audio_bytes:
         raise AudioDecodeError("empty audio")
+    with audio_on_disk(audio_bytes) as path:
+        return _decode(path, offset_seconds, duration_seconds, seek_input=False)
+
+
+@contextmanager
+def audio_on_disk(audio_bytes):
+    """The bytes as a temporary file for ffmpeg, deleted on exit: written
+    once when many windows of one file are decoded (decode_window)."""
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tmp:
         tmp.write(audio_bytes)
         path = tmp.name
-    cmd = [ffmpeg_binary(), "-v", "error", "-nostdin", "-i", path,
-           "-ss", f"{max(0.0, float(offset_seconds)):.3f}", "-t", f"{float(duration_seconds):.3f}",
+    try:
+        yield path
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def decode_window(path, offset_seconds, duration_seconds=DEFAULT_WINDOW_SECONDS):
+    """One window of a file already on disk (audio_on_disk) -> int16 PCM.
+    ffmpeg seeks in the input, so a window an hour in costs what the first
+    one does (decode_pcm decodes everything before the offset). Raises
+    AudioDecodeError, also for a window past the end of the audio."""
+    return _decode(path, offset_seconds, duration_seconds, seek_input=True)
+
+
+def _decode(path, offset_seconds, duration_seconds, *, seek_input):
+    seek = ["-ss", f"{max(0.0, float(offset_seconds)):.3f}"]
+    cmd = [ffmpeg_binary(), "-v", "error", "-nostdin", *(seek if seek_input else []), "-i", path,
+           *([] if seek_input else seek), "-t", f"{float(duration_seconds):.3f}",
            "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"]
     try:
         out = subprocess.run(cmd, capture_output=True, timeout=120)
@@ -101,11 +129,6 @@ def decode_pcm(audio_bytes, offset_seconds=0.0, duration_seconds=DEFAULT_WINDOW_
         raise AudioDecodeError("ffmpeg is not installed on this host")
     except subprocess.TimeoutExpired:
         raise AudioDecodeError("ffmpeg timed out decoding the audio")
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
     if out.returncode != 0 or len(out.stdout) < 2 * SAMPLE_RATE * MIN_WINDOW_SECONDS:
         detail = (out.stderr or b"").decode("utf-8", "ignore").strip().splitlines()
         detail = detail[-1] if detail else "no audio in that window"

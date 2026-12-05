@@ -15,7 +15,7 @@ the same everywhere); `language` the catalog language (en-US default).
 from marshmallow import ValidationError, missing, post_load, validate
 
 from schema_fields import (
-    BaseSchema, ChoiceField, CommaListField, CountryCodeField, LanguageCodeField,
+    BaseSchema, ChoiceField, CommaListField, CountryCodeField, Flag, LanguageCodeField,
     LimitField, NonNegativeNumber, PageField, QueryField, RefField, StrippedString, UrlField,
 )
 from shazam import refs
@@ -209,9 +209,11 @@ class EventSchema(BaseSchema):
 # ---- recognition ----------------------------------------------------------------------------
 
 class RecognizeQuerySchema(_Localised):
-    """Query params shared by the upload and the URL recognizers."""
+    """Query params shared by the upload and the URL recognizers. `all_songs`
+    listens to the whole file and answers every song in it (recognize.py)."""
     offset_seconds = NonNegativeNumber()
     duration_seconds = WindowSeconds()
+    all_songs = Flag(load_default=False)
 
 
 class AudioUrlField(UrlField):

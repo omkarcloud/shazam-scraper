@@ -82,3 +82,64 @@ def test_numbers_with_a_meaning():
     assert V.rating("4.456") == 4.46 and V.rating(0) is None and V.rating(None) is None
     assert V.count("12") == 12 and V.count(-3) == 0 and V.count("x") is None
     assert V.year("1999") == 1999 and V.year(0) is None and V.year(99999) is None
+
+
+def test_scaled_number_reads_the_letter_after_the_number():
+    assert V.scaled_number("$135K") == 135000 and V.scaled_number("8.78M") == 8780000
+    assert V.scaled_number("2.4k neighbors") == 2400 and V.scaled_number("1.2B") == 1200000000
+    assert V.scaled_number("64,232") == 64232 and V.scaled_number("65%") == 65 and V.scaled_number("4.5") == 4.5
+    assert V.scaled_number(128) == 128 and V.scaled_number(2.5) == 2.5
+    # a word that merely starts with k, m or b is not a scale
+    assert V.scaled_number("12 members") == 12 and V.scaled_number("3 km") == 3
+    # a number glued to a word is read whole, not cut at its last digit
+    assert V.scaled_number("24hrs") == 24 and V.scaled_number("100MB") == 100 and V.scaled_number("1.5x") == 1.5
+    assert V.scaled_number(None) is None and V.scaled_number(True) is None and V.scaled_number("many") is None
+
+
+def test_scaled_number_korean_reads_korean_units_and_the_letters():
+    assert V.scaled_number_korean("거래 85만") == 850000 and V.scaled_number_korean("3.1천") == 3100
+    assert V.scaled_number_korean("1.1만개 상품") == 11000 and V.scaled_number_korean("2억") == 200000000
+    assert V.scaled_number_korean("221K sold") == 221000 and V.scaled_number_korean("2.6M") == 2600000
+    assert V.scaled_number_korean("거래 398") == 398 and V.scaled_number_korean("(358 Items)") == 358
+    assert V.scaled_number_korean("12 members") == 12 and V.scaled_number_korean(128) == 128
+    assert V.scaled_number_korean(None) is None and V.scaled_number_korean(True) is None
+    assert V.scaled_number_korean("상품") is None
+
+
+
+def test_decimal_comma_number_reads_continental_numbers():
+    from scraper_utils.values import decimal_comma_number
+    assert decimal_comma_number("2.290 €") == 2290
+    assert decimal_comma_number("21,99 €/m²") == 21.99
+    assert decimal_comma_number("104,2 m²") == 104.2
+    assert decimal_comma_number("1.238.500,50 €") == 1238500.5
+    assert decimal_comma_number("1 238 m²") == 1238
+    assert decimal_comma_number("4. Geschoss") == 4
+    assert decimal_comma_number("0,01\u00a0€/m²") == 0.01
+    assert decimal_comma_number("Von 532.300 € bis 760.000 €") == 532300
+    assert decimal_comma_number(17.5) == 17.5
+    assert decimal_comma_number("auf Anfrage") is None
+    assert decimal_comma_number(None) is None
+    assert decimal_comma_number(True) is None
+
+
+def test_price_number_reads_either_way_of_writing_the_marks():
+    from scraper_utils.values import price_number
+    assert price_number("$1,234.56") == 1234.56
+    assert price_number("1.234,56 \u20ac") == 1234.56
+    assert price_number("66,09 \u20ac") == 66.09
+    assert price_number("$50.40") == 50.4
+    assert price_number("\u00a52,489") == 2489
+    assert price_number("2.489 \u00a5") == 2489
+    assert price_number("\u20a97,936") == 7936
+    assert price_number("12,5 \u20ac") == 12.5
+    assert price_number("1 234,56 z\u0142") == 1234.56
+    assert price_number("5 lei") == 5
+    assert price_number("NT$210") == 210
+    assert price_number("1,234,567") == 1234567
+    assert price_number("1.234 KD", decimals=3) == 1.234
+    assert price_number("1.234 KD") == 1234
+    assert price_number("12.345,678", decimals=3) == 12345.678
+    assert price_number(13.22) == 13.22 and price_number(7) == 7
+    assert price_number(None) is None and price_number(True) is None and price_number("See price in cart") is None
+

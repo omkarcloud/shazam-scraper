@@ -14,7 +14,7 @@ decisions 2026-10-21):
   `max_rss_mb`
 - per-recipe `max_browsers` is a guaranteed share, elastic since 2026-11-04:
   a site goes above it only while the box has headroom and is under the
-  ceiling; a site under its share that finds the box full takes an idle
+  ceiling, less the BURST_RESERVE slots kept for sites under their share; a site under its share that finds the box full takes an idle
   browser of a site above its share first; the reaper closes idle
   above-share browsers first when the host runs hot. A site at its share
   without headroom closes its own idle browser under another key to move.
@@ -38,15 +38,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional
 
+from launch_lock import BoxBusy        # 503 busy; GKE answers fast (raised by a full spawn window too)
+
 from . import settings
 from .headroom import HostSampler
 
 
 PARK_CHECK_TIMEOUT = 5   # s to read page.url before a park: a wedged page must not hold its lease longer
-
-
-class BoxBusy(Exception):
-    """No browser slot free within QUEUE_SECONDS; GKE answers fast."""
 
 
 @dataclass
@@ -320,10 +318,13 @@ class Registry:
 
     def _burst_refusal_locked(self, recipe) -> Optional[str]:
         """Why a site may not go above its share right now, or None: the
-        ceiling, else the host's headroom (the floor does not apply: above a
-        share is a burst, and bursts are for an idle box)."""
-        if len(self._leases) >= settings.MAX_BROWSERS_BURST:
-            return f"at the ceiling {settings.MAX_BROWSERS_BURST}"
+        ceiling less the slots kept for sites under theirs (BURST_RESERVE),
+        else the host's headroom (the floor does not apply: above a share is
+        a burst, and bursts are for an idle box)."""
+        limit = settings.MAX_BROWSERS_BURST - settings.BURST_RESERVE
+        if len(self._leases) >= limit:
+            return (f"at the burst limit {limit} of {settings.MAX_BROWSERS_BURST}" if settings.BURST_RESERVE
+                    else f"at the ceiling {settings.MAX_BROWSERS_BURST}")
         return self._headroom_refusal_locked(recipe)
 
     def _over_share_locked(self, lease: Lease) -> bool:

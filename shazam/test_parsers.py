@@ -96,6 +96,30 @@ def test_discovery_track():
     assert parsers.discovery_track(None) is None
 
 
+def test_song_rows_are_read_in_every_language():
+    """Shazam titles the album / label / released rows in the request's
+    language (probed 2026-12-05: "Álbum", "Sello", "Lanzado a la venta" for
+    es); they must not come back null."""
+    es = parsers.recognition(fixture("recognition_response_es"))["track"]
+    assert (es["album_name"], es["label"], es["release_date"]) == ("After Hours", "Republic Records", "2020")
+
+    def rows(*pairs):
+        return {"key": "1", "sections": [{"type": "SONG", "metadata": [{"title": t, "text": x} for t, x in pairs]}]}
+
+    de = parsers.discovery_track(rows(("Album", "After Hours"), ("Label", "Republic Records"), ("Veröffentlicht:", "2020")))
+    assert (de["album_name"], de["label"], de["release_date"]) == ("After Hours", "Republic Records", "2020")
+    ja = parsers.discovery_track(rows(("アルバム", "After Hours"), ("レーベル", "Republic Records"), ("リリース日", "2020")))
+    assert (ja["album_name"], ja["label"], ja["release_date"]) == ("After Hours", "Republic Records", "2020")
+    zh_tw = parsers.discovery_track(rows(("專輯", "A"), ("標籤", "B"), ("發行時間", "2020")))
+    assert (zh_tw["album_name"], zh_tw["label"], zh_tw["release_date"]) == ("A", "B", "2020")
+    # a language not translated yet: Shazam's order (album, label, released)
+    new = parsers.discovery_track(rows(("Xa", "1989"), ("Xb", "Big Machine"), ("Xc", "2014")))
+    assert (new["album_name"], new["label"], new["release_date"]) == ("1989", "Big Machine", "2014")
+    # ... and with a row missing, the year is the release
+    short = parsers.discovery_track(rows(("Xa", "After Hours"), ("Xc", "2020")))
+    assert (short["album_name"], short["label"], short["release_date"]) == ("After Hours", None, "2020")
+
+
 def test_list_track_and_recognition():
     items = fixture("cdn_similar_40333609")["tracks"]
     first = parsers.list_track(items[0], rank=1)

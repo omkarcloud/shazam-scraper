@@ -45,7 +45,17 @@ import time
 from urllib.parse import urlparse
 
 import psutil
+from patchright._impl import _sync_base
+from patchright._impl._errors import TargetClosedError
 from patchright.sync_api import sync_playwright
+
+from launch_lock import guard_dead_dispatcher
+
+# A patchright before 1.64 spins forever on an owner thread whose driver process was killed, as
+# Camoufox's playwright does (launch_lock.py); the package is not pinned, so the version is whatever
+# the image or the box installed. 1.61.2, a Chrome wedged and closed: its owner thread stayed alive in
+# page.close(); with the guard it ended. A patchright that checks the fiber itself is left alone.
+guard_dead_dispatcher(_sync_base, TargetClosedError)
 
 STARTUP_TIMEOUT = 120    # browser launch + first page
 CALL_TIMEOUT = 90        # hard ceiling per marshalled op
@@ -177,6 +187,243 @@ def _ensure_display():
         _display = Display(visible=False, size=(1920, 1080))
         _display.start()
         print("patchright: started shared Xvfb virtual display")
+
+
+# Chrome on Windows tests whether the signed-in Windows account has a blank
+# password by signing in with an empty one (password_manager_util_win.cc,
+# CheckBlankPasswordWithPrefs): a FAILED SIGN-IN in the Security log that
+# counts toward the account lockout. It skips the test when the profile's
+# "Local State" already holds the answer and the password has not changed
+# since, which a fresh patchright profile never does, so every launch on the
+# Windows box made one: 30-48 an hour, enough to lock the box user out under
+# Windows 11's default lockout (2026-11-25). Seed the answer Chrome reaches
+# itself (not blank, as of now); the browser behaves the same, minus the
+# sign-in. The stamp is a base::Time internal value: microseconds since
+# 1601-01-01, stored as a string (Chrome's int64 prefs).
+_WINDOWS_EPOCH_OFFSET_S = 11644473600
+
+
+def _seed_local_state(profile_dir, now=None, variations=True):
+    """Write the new profile's "Local State": the Windows password answer
+    (above) and, with `variations`, this host's variations seed (below)."""
+    state = {}
+    if get_os() == "windows":
+        now = time.time() if now is None else now
+        stamp = int(now * 1_000_000) + _WINDOWS_EPOCH_OFFSET_S * 1_000_000
+        state["password_manager"] = {"os_password_blank": False, "os_password_last_changed": str(stamp)}
+    if variations:
+        try:
+            state.update(seed_variations(profile_dir))
+        except Exception as e:      # never stop a launch over it: Chrome runs without a seed, as before
+            print(f"patchright: variations seed not applied ({type(e).__name__}: {e})")
+    if not state:
+        return
+    try:
+        with open(os.path.join(profile_dir, "Local State"), "w", encoding="utf-8") as f:
+            json.dump(state, f)
+    except OSError:
+        pass            # Chrome just runs its own test, as before
+
+
+# ---- the variations seed: what makes Chrome send X-Client-Data ---------------------
+# An installed Chrome tells Google's own sites which field trials it runs: the
+# X-Client-Data header on every request to google.com, youtube.com and the
+# like. The trials come from the variations seed Chrome fetches from
+# clientservices.googleapis.com and keeps in its user data dir (the files
+# VARIATIONS_FILES and the variations_* keys of "Local State"). A driver's
+# profile is new at every launch and the launch switches stop that fetch, so
+# its Chrome sent no X-Client-Data at all: a Chrome 158 without the header
+# every installed Chrome 158 sends (Windows box, 2026-12-03). With the seed
+# of a plain Chrome of the same host copied into the new profile the header
+# is there on the first request, under the launch switches as they are (same
+# box, same day: three launches, three headers; without the files, with only
+# the Local State keys, none).
+#
+# So each host keeps ONE seed (variations_dir()), fetched by a plain Chrome
+# that this module starts by hand: no automation, no proxy (the fetch is
+# Chrome's own traffic, on the host's own line, like the bypass list above),
+# a profile of its own, closed as soon as the seed is on disk. It is fetched
+# in the background when missing or older than VARIATIONS_MAX_AGE; a launch
+# never waits for it (a profile made before the first fetch ends has no
+# seed, as before). The seed's country is the host's own.
+# PATCHRIGHT_VARIATIONS=0 turns all of it off, =1 turns it on; unset, it is on
+# for Windows and Linux hosts and off on macOS (a developer's own machine: no
+# Chrome window is opened there unasked). A driver or recipe opts out with
+# variations=False.
+VARIATIONS_FILES = ("VariationsSeedV2", "VariationsSafeSeedV2", "Variations")
+VARIATIONS_REQUIRED = "VariationsSeedV2"        # no seed without this one
+VARIATIONS_MAX_AGE = 3 * 24 * 3600              # an installed Chrome refreshes its seed daily; three days is still a current one
+VARIATIONS_FETCH_SECONDS = 180                  # the plain Chrome is given this long (the seed was on disk well inside 150 s)
+VARIATIONS_RETRY_SECONDS = 3600                 # after a fetch that brought no seed, the next one waits this long
+_variations_lock = threading.Lock()
+_variations_state = {"fetching": False, "next_try": 0.0}
+
+
+def variations_enabled():
+    flag = os.environ.get("PATCHRIGHT_VARIATIONS", "").strip()
+    if flag in ("0", "1"):
+        return flag == "1"
+    return get_os() in ("windows", "linux")
+
+
+def variations_dir():
+    """Where this host's seed is kept (PATCHRIGHT_VARIATIONS_DIR, else under the temp dir)."""
+    return os.environ.get("PATCHRIGHT_VARIATIONS_DIR") or os.path.join(tempfile.gettempdir(), "patchright-variations")
+
+
+def variations_age(now=None):
+    """Seconds since this host's seed was fetched; None when there is none."""
+    try:
+        fetched = os.path.getmtime(os.path.join(variations_dir(), "state.json"))
+    except OSError:
+        return None
+    if not os.path.exists(os.path.join(variations_dir(), VARIATIONS_REQUIRED)):
+        return None
+    return (time.time() if now is None else now) - fetched
+
+
+def seed_variations(profile_dir):
+    """Copy this host's seed into the new profile `profile_dir` and return
+    the "Local State" keys that go with it ({} when there is no seed, or
+    the feature is off). Starts a background fetch when the seed is missing
+    or old (refresh_variations)."""
+    if not variations_enabled():
+        return {}
+    refresh_variations()
+    source = variations_dir()
+    try:
+        with open(os.path.join(source, "state.json"), encoding="utf-8") as f:
+            keys = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(keys, dict) or not os.path.exists(os.path.join(source, VARIATIONS_REQUIRED)):
+        return {}
+    for name in VARIATIONS_FILES:
+        path = os.path.join(source, name)
+        if os.path.exists(path):
+            shutil.copy2(path, os.path.join(profile_dir, name))
+    return {k: v for k, v in keys.items() if k.startswith("variations")}
+
+
+def refresh_variations(wait=False, now=None):
+    """Fetch this host's seed when it is missing or older than
+    VARIATIONS_MAX_AGE, in a background thread (`wait` runs it in this one).
+    One fetch at a time per process; after one that brought no seed the next
+    waits VARIATIONS_RETRY_SECONDS. True when a fetch was started (or, with
+    `wait`, brought a seed)."""
+    if not variations_enabled():
+        return False
+    now = time.time() if now is None else now
+    age = variations_age(now)
+    if age is not None and age < VARIATIONS_MAX_AGE:
+        return False
+    with _variations_lock:
+        if _variations_state["fetching"] or now < _variations_state["next_try"]:
+            return False
+        _variations_state["fetching"] = True
+
+    def run():
+        ok = False
+        try:
+            ok = fetch_variations()
+        except Exception as e:
+            print(f"patchright: variations seed fetch failed ({type(e).__name__}: {e})")
+        finally:
+            with _variations_lock:
+                _variations_state["fetching"] = False
+                _variations_state["next_try"] = 0.0 if ok else time.time() + VARIATIONS_RETRY_SECONDS
+        return ok
+
+    if wait:
+        return run()
+    threading.Thread(target=run, name="patchright-variations", daemon=True).start()
+    return True
+
+
+def _read_variations(profile):
+    """The seed a Chrome left in `profile`: ({variations_* keys of Local State},
+    [seed file names present]); ({}, []) until the seed is on disk."""
+    if not os.path.exists(os.path.join(profile, VARIATIONS_REQUIRED)):
+        return {}, []
+    try:
+        with open(os.path.join(profile, "Local State"), encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return {}, []
+    keys = {k: v for k, v in state.items() if k.startswith("variations")}
+    if "variations_last_fetch_time" not in keys:
+        return {}, []
+    return keys, [n for n in VARIATIONS_FILES if os.path.exists(os.path.join(profile, n))]
+
+
+def fetch_variations(launch=None, seconds=None):
+    """Run a plain Chrome of this host on a profile of its own until its
+    variations seed is on disk, keep the seed in variations_dir(), close the
+    Chrome. True when a seed was kept. `launch(profile) -> process` replaces
+    the Chrome start (tests)."""
+    import subprocess
+    profile = tempfile.mkdtemp(prefix="patchright-seed-")
+    proc = None
+    try:
+        if launch is None:
+            exes = _chrome_candidates()
+            if not exes:
+                raise RuntimeError("no Chrome executable on this host")
+            _ensure_display()
+            cmd = [exes[0], f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                   "--start-minimized", "about:blank"]
+            if get_os() == "linux" and hasattr(os, "geteuid") and os.geteuid() == 0:
+                cmd.insert(1, "--no-sandbox")
+            # Spawned inside the launch window: a driver's processes are told
+            # from the rest by a pid diff around ITS spawn, and this Chrome
+            # must never land in one (it would be closed with that driver).
+            from launch_lock import spawn_window
+            with spawn_window(timeout=120):
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1.0)
+        else:
+            proc = launch(profile)
+        deadline = time.monotonic() + (VARIATIONS_FETCH_SECONDS if seconds is None else seconds)
+        keys, files = {}, []
+        while time.monotonic() < deadline:
+            keys, files = _read_variations(profile)
+            if keys:
+                time.sleep(0 if launch is not None else 3)      # let Chrome finish writing the files
+                keys, files = _read_variations(profile)
+                break
+            time.sleep(2 if launch is None else 0.01)
+        if not keys:
+            print(f"patchright: the plain Chrome fetched no variations seed in "
+                  f"{VARIATIONS_FETCH_SECONDS if seconds is None else seconds}s")
+            return False
+        target = variations_dir()
+        os.makedirs(target, exist_ok=True)
+        for name in VARIATIONS_FILES:
+            if name in files:
+                shutil.copy2(os.path.join(profile, name), os.path.join(target, name + ".new"))
+                os.replace(os.path.join(target, name + ".new"), os.path.join(target, name))
+        with open(os.path.join(target, "state.json.new"), "w", encoding="utf-8") as f:
+            json.dump(keys, f)
+        os.replace(os.path.join(target, "state.json.new"), os.path.join(target, "state.json"))
+        print(f"patchright: variations seed fetched ({keys.get('variations_country') or '?'}, "
+              f"{', '.join(files)}): new profiles carry it, Chrome sends X-Client-Data")
+        return True
+    finally:
+        if proc is not None:
+            try:
+                root = psutil.Process(proc.pid)
+                for child in root.children(recursive=True) + [root]:
+                    try:
+                        child.kill()
+                    except psutil.Error:
+                        pass
+            except (psutil.Error, AttributeError, TypeError, ValueError):
+                pass                          # already gone, or not a process we can look up
+        for _ in range(5):                    # Chrome lets go of its files a moment after it dies
+            shutil.rmtree(profile, ignore_errors=True)
+            if not os.path.exists(profile):
+                break
+            time.sleep(0.5)
 
 
 def _children_since(pre_launch_pids):
@@ -742,9 +989,10 @@ def overrides_for(native, languages, timezone):
     `timezone`: {"lang", "tz"} minus whatever the host already announces
     natively. Nothing to announce (None) is never an override; an unknown
     native identity overrides everything there is. Zones compare by IANA
-    name: the boxes are always in the US, where Chrome (ICU) and the geo
-    lookup use the same canonical names (America/Chicago, America/New_York,
-    ...), so no alias handling is needed."""
+    name: Chrome (ICU) and the geo lookup use the same canonical names for
+    the boxes' places (America/Chicago for the Contabo box; Europe/Berlin
+    for the Hetzner box, a German desktop since 2026-11-24, whose US exits
+    therefore always get both overrides), so no alias handling is needed."""
     out = set()
     if languages and (not native or _lang_list(languages) != _lang_list(native.get("languages"))):
         out.add("lang")
@@ -791,11 +1039,17 @@ def _navigator_languages(locale, accept=None):
 
 class PatchrightDriver:
     def __init__(self, proxy_url, headless=False, block_resources=None,
-                 reset_on_release=False, browserforge=False, timezone=None,
+                 reset_on_release=False, browserforge=False, timezone=None, variations=True,
                  channel=None, executable=None, direct_hosts=None,
                  geoip_timezone=None, block_hosts=None, extra_args=None,
-                 locale=None):
+                 locale=None, first_tab=False):
         self._headless = bool(headless)
+        # first_tab: work in the tab Chrome starts with instead of opening a
+        # second one. Opt-in per recipe: G2's DataDome blocks a page loaded in
+        # a tab opened by new_page() (0 of 20 exits, also with the first tab
+        # closed or the new one brought to the front) and serves the same
+        # Chrome in its first tab (14 of 15; Ubuntu box, 2026-12-01).
+        self._first_tab = bool(first_tab)
         # extra_args: extra Chrome switches for this driver (browser_worker
         # recipes: e.g. "--disable-http2" for Google hosts through a proxy,
         # whose h2 tunnel never answers on the Contabo box, 2026-10-22).
@@ -891,14 +1145,16 @@ class PatchrightDriver:
         self._started = threading.Event()
         self._start_error = None
         self._closed = False
-        self._profile_dir = tempfile.mkdtemp(prefix="patchright-profile-")
+        self._wedged = False       # an op passed its ceiling (or the launch hung): close() kills first
         # OS processes backing this browser, recorded by pid-diff around the
         # launch. Only the spawn window (snapshot -> first page up -> diff)
         # is serialized (launch_lock.LAUNCH_LOCK, shared with camoufox); the
         # identity lookups above run concurrently with other launches.
         self._procs = []
-        from launch_lock import LAUNCH_LOCK
-        with LAUNCH_LOCK:
+        from launch_lock import spawn_window
+        with spawn_window():
+            self._profile_dir = tempfile.mkdtemp(prefix="patchright-profile-")
+            _seed_local_state(self._profile_dir, variations=variations)
             pre_launch = {p.pid for p in psutil.Process().children()}
             self._thread = threading.Thread(
                 target=self._main,
@@ -911,6 +1167,7 @@ class PatchrightDriver:
                 # Hung or failed launch: the owner thread may be stuck inside the
                 # launch with processes already spawned — reap everything ourselves,
                 # re-diffing for processes that appeared after the snapshot above.
+                self._wedged = not started
                 self.close()
                 self._procs = _children_since(pre_launch)
                 self._force_kill()
@@ -1008,6 +1265,14 @@ class PatchrightDriver:
                 # so every token minted through a residential exit scored
                 # 0.0-0.3 while the same flow from the GKE pod scored fine.
                 # disable_non_proxied_udp keeps WebRTC inside the proxy.
+                # The switch Chrome reads is --webrtc-ip-handling-policy: with
+                # only the "force-" spelling passed here until 2026-12-03,
+                # Chrome 158 on the Windows box still handed every page the
+                # box's own address as a srflx candidate (BrowserScan "Proxy:
+                # Yes", authenticity 90%); with this one a page gets no
+                # candidate at all (same box, same exit, 2026-12-03). The old
+                # spelling stays for a Chrome that reads it.
+                launch_args.append("--webrtc-ip-handling-policy=disable_non_proxied_udp")
                 launch_args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
             launch_args.extend(self._extra_args)
             browser = pw.chromium.launch_persistent_context(
@@ -1068,7 +1333,7 @@ class PatchrightDriver:
                 # memory. (fallback() vs continue_() never mattered: an
                 # unhandled fallback is continued from Python as well.)
                 browser.route(self._block_url_re, lambda route: route.abort())
-            page = browser.new_page()
+            page = browser.pages[0] if self._first_tab and browser.pages else browser.new_page()
             page.set_default_timeout(30000)
         except Exception as e:
             self._start_error = e
@@ -1111,6 +1376,7 @@ class PatchrightDriver:
         box = {}
         self._jobs.put((fn, done, box))
         if not done.wait(timeout):
+            self._wedged = True
             raise TimeoutError(f"patchright op timed out after {timeout}s (page wedged)")
         if "error" in box:
             raise box["error"]
@@ -1380,11 +1646,18 @@ class PatchrightDriver:
             return
         self._closed = True
         self._jobs.put(None)
+        # A wedged page op keeps the owner thread stuck inside Playwright and
+        # it never reaches the sentinel — kill the browser's process trees
+        # first, which ends the op, then wait (until 2026-11-30 the caller of
+        # a mint waited the whole 30 s before the kill).
+        if self._wedged:
+            self._force_kill()
         self._thread.join(timeout=30)
-        # A wedged page op keeps the owner thread stuck inside Playwright: it
-        # never reaches the sentinel and the join above times out — kill the
-        # browser's process trees directly.
         self._force_kill()
+        if self._thread.is_alive():
+            self._thread.join(timeout=5)
+            if self._thread.is_alive():
+                print("patchright: owner thread still alive after its browser was killed")
         shutil.rmtree(self._profile_dir, ignore_errors=True)
         with _drivers_lock:
             _drivers.discard(self)

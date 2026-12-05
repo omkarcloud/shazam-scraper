@@ -90,6 +90,43 @@ def box_url(site: str) -> str:
         raise BoxUnavailable(f"no URL for box {box!r} in BROWSER_BOX_URLS") from None
 
 
+# ---- the box's own IP country ---------------------------------------------------
+# A box presents as a desktop of the place its own IP is in (set-native-identity) and
+# its /health names that country (own_country): the Contabo box is in the US, the
+# Hetzner box (2026-11-24) in Germany. A site that sends traffic out through the box's
+# OWN IP and needs a country (Home Depot, a US store) asks here before it does.
+OWN_COUNTRY_TTL = 24 * 3600  # seconds a known answer is kept: a day (owner, 2026-11-24)
+OWN_COUNTRY_RETRY = 60       # seconds before an unknown one is asked again
+_own_country: dict = {}      # box -> (country or None, monotonic expiry)
+_own_country_lock = threading.Lock()
+
+
+def box_country(box: str) -> Optional[str]:
+    """The country (lowercase ISO code) of `box`'s own IP from its /health, or None
+    when unknown (no URL, the box down, a worker without own_country). Cached."""
+    now = time.monotonic()
+    with _own_country_lock:
+        hit = _own_country.get(box)
+        if hit and hit[1] > now:
+            return hit[0]
+    country = None
+    url = _box_urls().get(box)
+    if url and url != INPROCESS and requests is not None:
+        try:
+            country = requests.get(f"{url}/health", timeout=5).json().get("own_country")
+        except Exception:
+            country = None
+    country = country.lower() if isinstance(country, str) and country else None
+    with _own_country_lock:
+        _own_country[box] = (country, now + (OWN_COUNTRY_TTL if country else OWN_COUNTRY_RETRY))
+    return country
+
+
+def own_ip_country(site: str) -> Optional[str]:
+    """box_country of the box that serves `site` (recipes/registry.py)."""
+    return box_country(box_for(site))
+
+
 def _post(site: str, action: str, body: dict, timeout: int) -> dict | list:
     return _post_any(site, action, body, timeout)[1]
 
@@ -526,21 +563,69 @@ def headers_for(ident: dict, **extra) -> dict:
     return {k: v for k, v in out.items() if v != ""}
 
 
+# What a request says about ITSELF (a page, a script's fetch, a form post) and what the
+# transport sets: the replay writes these per request, and curl's impersonation profile keeps
+# the encodings it can decode (a Chrome that holds a compression dictionary announces
+# `available-dictionary` and `dcb, dcz`, and the answer to a replay of those cannot be read:
+# 5 of 5 pages, 2026-12-03). Every other header a browser sent is the browser's own.
+REQUEST_KIND_HEADERS = frozenset({
+    "accept", "accept-encoding", "available-dictionary", "cache-control", "content-length", "content-type", "cookie",
+    "dictionary-id", "host", "if-modified-since", "if-none-match", "origin", "pragma", "priority", "purpose",
+    "referer", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user", "sec-purpose",
+    "upgrade-insecure-requests", "x-requested-with",
+    # what belongs to one connection, never to the browser: a Firefox's request lists what it told
+    # the PROXY too (Proxy-Authorization is our proxy login: replayed, it would be handed to the site)
+    "connection", "keep-alive", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding",
+    "upgrade"})
+
+
+def browser_headers(ident: dict, **extra) -> dict:
+    """The headers that make EVERY curl request of a replay the minting
+    browser's own: the ones it sent with the page its mint captured
+    (`request_headers`, [[name, value], ...] in the browser's order: the
+    user-agent, the languages, every client hint the site asked for, a
+    vendor's own lines), less those that say what kind of request that was
+    (REQUEST_KIND_HEADERS). Lower-case names. Put them LAST when a request's
+    headers are assembled, so nothing a caller wrote replaces what the
+    browser says about itself. An identity whose mint captured no request
+    gets headers_for(ident). `extra` adds or overrides, as in headers_for."""
+    own = {}
+    for pair in ident.get("request_headers") or ():
+        try:
+            name, value = pair
+        except (TypeError, ValueError):
+            continue
+        key = str(name).lower()
+        if key and not key.startswith(":") and key not in REQUEST_KIND_HEADERS and value is not None:
+            own[key] = value
+    if "user-agent" not in own:
+        own = headers_for(ident)
+    own.update({k.lower(): v for k, v in extra.items() if v is not None})
+    return {k: v for k, v in own.items() if v != ""}
+
+
 def impersonation_for(ident: dict, default: str = "chrome") -> str:
-    """The curl_cffi impersonation matching the box's Chrome major, when
-    curl_cffi has one; else `default`."""
-    major = ident.get("chrome_major")
+    """The curl_cffi impersonation matching the box's browser: its Chrome major,
+    or for a Firefox identity (a Camoufox mint: no Chrome major, a Firefox user
+    agent) the Firefox version from its user agent; the newest curl_cffi has at or
+    below that version, else `default`. A Firefox identity replayed with Chrome's
+    TLS was refused by Temu (2026-11-19); with Firefox's it was served."""
+    major, family = ident.get("chrome_major"), "chrome"
     if not major:
-        return default
+        import re
+        m = re.search(r"Firefox/(\d+)", ident.get("user_agent") or "")
+        if not m:
+            return default
+        major, family = int(m.group(1)), "firefox"
     try:
         from curl_cffi import requests as curl
-        known = {int(n[len("chrome"):]) for n in curl.BrowserType.__members__ if n.startswith("chrome") and n[len("chrome"):].isdigit()}
+        known = {int(n[len(family):]) for n in curl.BrowserType.__members__ if n.startswith(family) and n[len(family):].isdigit()}
     except Exception:
         return default
     if major in known:
-        return f"chrome{major}"
+        return f"{family}{major}"
     lower = [n for n in known if n <= major]
-    return f"chrome{max(lower)}" if lower else default
+    return f"{family}{max(lower)}" if lower else default
 
 
 # ---- session shim (kept-browser sites: g2) ------------------------------------------
@@ -577,13 +662,17 @@ class BoxSession:
     box raises BoxUnavailable."""
 
     def __init__(self, site: str, proxy: Optional[str] = None, variant: str = "",
-                 session: Optional[str] = None, candidates: Optional[list] = None):
-        """`candidates` [(proxy, session), ...] instead of one proxy/session:
+                 session: Optional[str] = None, candidates: Optional[list] = None,
+                 timeout: Optional[int] = None):
+        """`timeout` (seconds) bounds each call to the box; None = the
+        client's own (TIMEOUT_FETCH).
+        `candidates` [(proxy, session), ...] instead of one proxy/session:
         the box picks a free one on the first call (fetch_any), and the
         handle stays on that browser for every later call (`chosen` is its
         index, `proxy` / `session` its own)."""
         self.site, self.proxy, self.variant, self.session = site, proxy, variant, session
         self.candidates = list(candidates) if candidates else None
+        self.timeout = timeout
         self.chosen = None
 
     @staticmethod
@@ -601,6 +690,8 @@ class BoxSession:
                              headers=dict(out.get("headers") or {}))
 
     def _fetch(self, **kw):
+        if self.timeout:
+            kw["timeout"] = self.timeout
         if self.candidates and self.chosen is None:
             try:
                 index, out = fetch_any(self.site, self.candidates, variant=self.variant, **kw)
@@ -634,5 +725,6 @@ class BoxSession:
 def _reset_for_tests():
     _cache.clear()
     _remints.clear()
+    _own_country.clear()
     with _locks_guard:
         _locks.clear()

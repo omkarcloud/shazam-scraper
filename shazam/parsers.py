@@ -32,6 +32,7 @@ from datetime import datetime
 from urllib.parse import unquote
 
 from apple_music import parsers as AP
+from scraper_utils.values import bool_or_none
 
 clean = AP.clean
 to_int = AP.to_int
@@ -134,20 +135,52 @@ def _hub(hub):
     }
 
 
+# The SONG section's rows are titled in the request's language: Shazam
+# translates them in about 20 languages and answers English in the others
+# (probed 2026-12-05 over 90 language tags), always in the order album,
+# label, released.
+_ROW_TITLES = {
+    "album_name": {"album", "álbum", "albüm", "альбом", "アルバム", "앨범", "专辑", "專輯"},
+    "label": {"label", "sello", "etichetta", "editora", "selo", "wytwórnia", "štítek", "nahrávacia spoločnosť",
+              "firma", "лейбл", "позначка", "レーベル", "라벨", "唱片公司", "標籤"},
+    "released": {"released", "lanzado a la venta", "sorti", "veröffentlicht", "data di uscita", "lançamento",
+                 "lançado", "uitgegeven", "data wydania", "vydáno", "vydané", "çıkış tarihi", "выпущено",
+                 "випущено", "dirilis", "dikeluarkan", "リリース日", "발표됨", "发行时间", "發行時間"},
+}
+
+
+def _row_field(title):
+    title = (title or "").strip().rstrip(":").strip().casefold()
+    return next((field for field, names in _ROW_TITLES.items() if title in names), None)
+
+
 def _song_metadata(obj):
-    """The SONG section's Album / Label / Released metadata rows."""
+    """The SONG section's Album / Label / Released metadata rows, in any
+    language. A row whose title is not known yet (a language Shazam starts
+    translating) is placed by Shazam's order: all three rows unknown map in
+    order; otherwise a year is the release and the rest fill album, then label."""
     out = {"album_name": None, "label": None, "released": None}
+    unknown = []
     for section in obj.get("sections") or []:
         if section.get("type") != "SONG":
             continue
         for row in section.get("metadata") or []:
-            title = (row.get("title") or "").lower()
-            if title == "album":
-                out["album_name"] = clean(row.get("text"))
-            elif title == "label":
-                out["label"] = clean(row.get("text"))
-            elif title == "released":
-                out["released"] = clean(row.get("text"))
+            field = _row_field(row.get("title"))
+            if field is None:
+                unknown.append(clean(row.get("text")))
+            elif out[field] is None:
+                out[field] = clean(row.get("text"))
+    if len(unknown) == 3 and not any(out.values()):
+        return dict(zip(("album_name", "label", "released"), unknown))
+    for text in unknown:
+        if text is None:
+            continue
+        if out["released"] is None and year_or_date(text):
+            out["released"] = text
+            continue
+        field = next((f for f in ("album_name", "label") if out[f] is None), None)
+        if field:
+            out[field] = text
     return out
 
 
@@ -262,7 +295,7 @@ def page_song(obj):
         "type": (a.get("type") or "").lower() or None,
         "is_explicit": bool(a.get("explicit")),
         "has_lyrics": bool(obj.get("hasLyrics")),
-        "has_time_synced_lyrics": bool(obj.get("hasTimeSyncedLyrics")),
+        "has_time_synced_lyrics": bool_or_none(obj.get("hasTimeSyncedLyrics")),
         "is_available_in_classical": bool(a.get("classicalAvailability")),
         "preview_link": (a.get("streaming") or {}).get("preview"),
         "apple_music_link": (a.get("streaming") or {}).get("deeplink"),
